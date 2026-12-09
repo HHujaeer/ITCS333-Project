@@ -1,27 +1,9 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . "/../../src/db.php";
-
-$method = $_SERVER["REQUEST_METHOD"];
-$path = rtrim(parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH) ?: "/", "/");
+$method = http_method();
+$path = $GLOBALS["__route"]["rest"] ?? "";
 $db = db();
-
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_start();
-}
-
-function respond(int $status, array $data): never {
-    http_response_code($status);
-    header("Content-Type: application/json; charset=utf-8");
-    echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-function getBody(): array {
-    $data = json_decode(file_get_contents("php://input") ?: "", true);
-    return is_array($data) ? $data : [];
-}
 
 function formatUser(array $row): array {
     return [
@@ -33,9 +15,6 @@ function formatUser(array $row): array {
 
 // shared helper for other devs, gets the current user
 function current_user(): ?array {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
-    }
     $userId = $_SESSION["user_id"] ?? null;
     if ($userId === null) {
         return null;
@@ -47,7 +26,7 @@ function current_user(): ?array {
 }
 
 function register(PDO $db): never {
-    $data = getBody();
+    $data = json_body();
     $errors = [];
 
     $username = $data["username"] ?? null;
@@ -74,7 +53,7 @@ function register(PDO $db): never {
     }
 
     if ($errors) {
-        respond(422, ["error" => "VALIDATION", "fields" => $errors]);
+        send_error(422, "VALIDATION", ["fields" => $errors]);
     }
 
     $username = trim($username);
@@ -82,7 +61,7 @@ function register(PDO $db): never {
     $s = $db -> prepare("SELECT 1 FROM users WHERE username = ?");
     $s -> execute([$username]);
     if ($s -> fetchColumn()) {
-        respond(409, ["error" => "USERNAME_TAKEN"]);
+        send_error(409, "USERNAME_TAKEN");
     }
 
     try {
@@ -91,12 +70,12 @@ function register(PDO $db): never {
     } catch (PDOException $e) {
         // someone else registered before the query executed (integrity constraint violation)
         if ($e -> getCode() === "23000") {
-            respond(409, ["error" => "USERNAME_TAKEN"]);
+            send_error(409, "USERNAME_TAKEN");
         }
         throw $e;
     }
 
-    respond(201, [
+    send_json(201, [
         "id" => (int)$db -> lastInsertId(),
         "username" => $username,
         "is_admin" => $isAdmin,
@@ -104,12 +83,12 @@ function register(PDO $db): never {
 }
 
 function login(PDO $db): never {
-    $data = getBody();
+    $data = json_body();
     $username = $data["username"] ?? null;
     $password = $data["password"] ?? null;
 
     if (!is_string($username) || !is_string($password)) {
-        respond(401, ["error" => "INVALID_CREDENTIALS"]);
+        send_error(401, "INVALID_CREDENTIALS");
     }
 
     $s = $db -> prepare("SELECT id, username, password_hash, is_admin FROM users WHERE username = ?");
@@ -121,7 +100,7 @@ function login(PDO $db): never {
     $ok = password_verify($password, $hash);
 
     if (!$row || !$ok) {
-        respond(401, ["error" => "INVALID_CREDENTIALS"]);
+        send_error(401, "INVALID_CREDENTIALS");
     }
 
     session_regenerate_id(true);
@@ -129,7 +108,7 @@ function login(PDO $db): never {
     $_SESSION["username"] = $row["username"];
     $_SESSION["token"] = bin2hex(random_bytes(16));
 
-    respond(200, formatUser($row) + ["token" => $_SESSION["token"]]);
+    send_json(200, formatUser($row) + ["token" => $_SESSION["token"]]);
 }
 
 function logout(): never {
@@ -139,30 +118,33 @@ function logout(): never {
         setcookie(session_name(), "", time() - 42000, $params["path"], $params["domain"], $params["secure"], $params["httponly"]);
     }
     session_destroy();
-    respond(200, ["ok" => true]);
+    send_json(200, ["ok" => true]);
 }
 
 function me(): never {
     $user = current_user();
     if ($user === null) {
-        respond(401, ["error" => "AUTH_REQUIRED"]);
+        send_error(401, "AUTH_REQUIRED");
     }
-    respond(200, $user);
+    send_json(200, $user);
 }
 
 // helpers done
 
-if ($path === "/api/auth/register" && $method === "POST") {
+if ($path === "/register" && $method === "POST") {
     register($db);
 }
-if ($path === "/api/auth/login" && $method === "POST") {
+
+if ($path === "/login" && $method === "POST") {
     login($db);
 }
-if ($path === "/api/auth/logout" && $method === "POST") {
+
+if ($path === "/logout" && $method === "POST") {
     logout();
 }
-if ($path === "/api/auth/me" && $method === "GET") {
+
+if ($path === "/me" && $method === "GET") {
     me();
 }
 
-respond(404, ["error" => "NOT_FOUND"]);
+send_error(404, "NOT_FOUND");
