@@ -3,37 +3,23 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../src/db.php";
 
-$method = $_SERVER["REQUEST_METHOD"];
-$path = rtrim(parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH) ?: "/", "/");
+$method = http_method();
+$path = $GLOBALS["__route"]["rest"] ?? "";
 $db = db();
 
-function respond(int $status, array $data): never {
-    http_response_code($status);
-    header("Content-Type: application/json; charset=utf-8");
-    echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-    exit;
-}
-
-function adminCheck(): void {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
-    }
-
+function adminCheck(PDO $db): void {
     $userID = $_SESSION["user_id"] ?? null;
-    if ($userID !== null) {
-        $s = db() -> prepare("SELECT is_admin FROM users WHERE id = ?");
-        $s->execute([$userID]);
-        $row = $s -> fetch();
-        if ($row && (int)$row["is_admin"] === 1) {
-            return;
-        }
-    }
-    respond(403, ["error" => "FORBIDDEN"]);
-}
 
-function getBody(): array {
-    $data = json_decode(file_get_contents("php://input") ?: "", true);
-    return is_array($data) ? $data : [];
+    if ($userID === null) {
+        send_error(401, "AUTH_REQUIRED");
+    }
+
+    $s = $db -> prepare("SELECT is_admin FROM users WHERE id = ?");
+    $s -> execute([$userID]);
+    $row = $s -> fetch();
+    if (!$row || (int)$row["is_admin"] !== 1) {
+        send_error(403, "FORBIDDEN");
+    }
 }
 
 function formatProduct(array $row): array {
@@ -103,47 +89,46 @@ function validateProduct(PDO $db, array $data): array {
 }
 
 function createProduct(PDO $db): never {
-    [$product, $errors] = validateProduct($db, getBody());
+    [$product, $errors] = validateProduct($db, json_body());
     if ($errors) {
-        respond(422, ["error" => "VALIDATION", "fields" => $errors]);
+        send_error(422, "VALIDATION", ["fields" => $errors]);
     }
 
-    $s = $db -> prepare("INSERT INTO products (category_id, name, price, stock) VALUES (?, ?, ?, ?)");
-    $s -> execute([$product["category_id"], $product["name"], $product["price"], $product["stock"]]);
-    respond(201, findProduct($db, (int)$db->lastInsertId()));
+    $id = db_insert_and_get_id($db, "products", $product);
+    send_json(201, findProduct($db, $id));
 }
 
 function updateProduct(PDO $db, int $id): never {
     if (findProduct($db, $id) === null) {
-        respond(404, ["error" => "NOT_FOUND"]);
+        send_error(404, "NOT_FOUND");
     }
 
-    [$product, $errors] = validateProduct($db, getBody());
+    [$product, $errors] = validateProduct($db, json_body());
     if ($errors) {
-        respond(422, ["error" => "VALIDATION", "fields" => $errors]);
+        send_error(422, "VALIDATION", ["fields" => $errors]);
     }
 
     $s = $db -> prepare("UPDATE products SET category_id = ?, name = ?, price = ?, stock = ? WHERE id = ?");
     $s -> execute([$product["category_id"], $product["name"], $product["price"], $product["stock"], $id]);
-    respond(200, findProduct($db, $id));
+    send_json(200, findProduct($db, $id));
 }
 
 function deleteProduct(PDO $db, int $id): never {
-    if (findProduct($db, $id) === null) {
-        respond(404, ["error" => "NOT_FOUND"]);
-    }
-
     try {
         $s = $db -> prepare("DELETE FROM products WHERE id = ?");
         $s -> execute([$id]);
     } catch (PDOException $e) {
-        // foreign key handling (order might have this)
+        // foreign key handling (an order might reference this)
         if ($e -> getCode() === "23000") {
-            respond(409, ["error" => "CONFLICT"]);
+            send_error(409, ["error" => "CONFLICT"]);
         }
         throw $e;
     }
-    respond(200, ["deleted" => true]);
+
+    if ($s->rowCount() === 0) {
+        send_error(404, "NOT_FOUND");
+    }
+    send_json(200, ["deleted" => true]);
 }
 
 function sendSalesReport(PDO $db): never {
@@ -162,18 +147,18 @@ function sendSalesReport(PDO $db): never {
         ];
     }
 
-    respond(200, ["data" => $data, "revenue" => round($revenue, 2)]);
+    send_json(200, ["data" => $data, "revenue" => round($revenue, 2)]);
 }
 
 // helpers done
 
-adminCheck();
+adminCheck($db);
 
-if ($path === "/api/admin/products" && $method === "POST") {
+if ($path === "/products" && $method === "POST") {
     createProduct($db);
 }
 
-if (preg_match("#^/api/admin/products/(\d+)$#", $path, $m)) {
+if (preg_match("#^/products/(\d+)$#", $path, $m)) {
     $id = (int)$m[1];
     if ($method === "PUT") {
         updateProduct($db, $id);
@@ -184,8 +169,8 @@ if (preg_match("#^/api/admin/products/(\d+)$#", $path, $m)) {
     }
 }
 
-if ($path === "/api/admin/reports/sales" && $method === "GET") {
+if ($path === "/reports/sales" && $method === "GET") {
     sendSalesReport($db);
 }
 
-respond(404, ["error" => "NOT_FOUND"]);
+send_error(404, "NOT_FOUND");
