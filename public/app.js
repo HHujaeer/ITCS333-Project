@@ -92,7 +92,7 @@ function renderNav() {
     if (Number(currentUser.is_admin) === 1) {
       links += `<li class="nav-item"><a class="nav-link" href="#" onclick="showView('admin'); return false;">Admin</a></li>`;
     }
-    links += `<li class="nav-item"><span class="navbar-text">Hi, ${escapeHtml(currentUser.username)}</span></li>`;
+    links += `<li class="nav-item"><span class="nav-link navbar-text">Hi, ${escapeHtml(currentUser.username)}</span></li>`;
     links += `<li class="nav-item"><a class="nav-link" href="#" onclick="logout(); return false;">Logout</a></li>`;
   } else {
     links += `<li class="nav-item"><a class="nav-link" href="#" onclick="showView('login'); return false;">Login</a></li>`;
