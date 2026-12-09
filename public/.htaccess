@@ -1,0 +1,4 @@
+RewriteEngine On
+
+# sends api requests to api.php while keeping query [QSA, L]
+RewriteRule ^api(/.*)?$ api.php [QSA,L]
