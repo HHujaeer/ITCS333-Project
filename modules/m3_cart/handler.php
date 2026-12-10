@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /**
  * m3_cart — shopping cart module.
+ * Author: Nawaf Husain (202403489)
  * Contract: contracts/cart.md
  *
  *   GET    /api/cart        list the current user's cart + total
